@@ -1,0 +1,66 @@
+name: Verify invisible-column INSERT restores
+on:
+  push:
+    branches: [verify/pg-dump-invisible-inserts]
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: src/bin/pg_dump
+      TARGET: t/oracle/005_invisible_inserts.pl
+      BASE: c8b2d83d7bd5a1368672b4f249384c2c549afd88
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build unmodified IvorySQL with the regression test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential bison flex pkg-config libicu-dev libxml2-dev libreadline-dev zlib1g-dev libipc-run-perl uuid-dev
+          mkdir -p evidence
+          git restore --source="$BASE" -- "$SUITE/pg_dump.c"
+          git diff --exit-code "$BASE" -- src ':!src/bin/pg_dump/t/oracle/005_invisible_inserts.pl'
+          ./configure --prefix="$PWD/inst" --enable-tap-tests --enable-cassert --with-libxml --with-uuid=e2fs
+          make -s -j"$(nproc)" > evidence/build.log 2>&1 || { tail -100 evidence/build.log; exit 1; }
+      - name: Reproduce restore failure and check controls
+        run: |
+          if make -C "$SUITE" oracle-check PROVE_TESTS="$TARGET" PROVE_FLAGS=-v >evidence/baseline.tap 2>&1; then
+            echo 'Unexpected baseline pass'; exit 1
+          fi
+          cp -r "$SUITE/tmp_check/log" evidence/baseline-logs
+          tail -90 evidence/baseline.tap
+          for mode in inserts multi; do
+            grep -Eq "^not ok [0-9]+ - $mode: restore into an empty database" evidence/baseline.tap
+          done
+          grep -Riq 'INSERT has more expressions than target columns' evidence/baseline-logs
+          for mode in named copy; do
+            grep -Eq "^ok [0-9]+ - $mode: restore into an empty database" evidence/baseline.tap
+            grep -Eq "^ok [0-9]+ - $mode: hidden, visible and generated values survive" evidence/baseline.tap
+          done
+      - name: Rebuild fixed pg_dump and verify the same restores
+        run: |
+          git restore --source=HEAD -- "$SUITE/pg_dump.c"
+          make -s -j"$(nproc)" -C "$SUITE"
+          make -C "$SUITE" oracle-check PROVE_TESTS="$TARGET" PROVE_FLAGS=-v >evidence/fixed.tap 2>&1 || { tail -100 evidence/fixed.tap; exit 1; }
+          cp -r "$SUITE/tmp_check/log" evidence/fixed-logs
+          tail -40 evidence/fixed.tap
+      - name: Run all Oracle pg_dump regression tests
+        run: |
+          make -C "$SUITE" oracle-check >evidence/suite.tap 2>&1 || { tail -100 evidence/suite.tap; exit 1; }
+          tail -30 evidence/suite.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: invisible-inserts-evidence
+          path: |
+            evidence
+            src/bin/pg_dump/tmp_check/log
+            tmp_install/log
+            config.log
