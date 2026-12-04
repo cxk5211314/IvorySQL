@@ -1,0 +1,73 @@
+name: Verify Windows pg_show_plans (3326)
+on:
+  push:
+    branches: [verify/windows-show-plans-3326]
+permissions:
+  contents: read
+jobs:
+  live-plan:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jiabin777on-hue/IvorySQL
+          ref: 947b50e1615637fd800e4c559a6378f0b6781925
+          path: reference
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: cybertec-postgresql/pg_show_plans
+          ref: 92ecb21f8f2307a4bc7db8f01623599e75930fc2
+          path: extension
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          python -m pip install meson ninja
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          choco install winflexbison3 -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "C:\Strawberry\perl\bin" >> $env:GITHUB_PATH
+      - name: Build Windows reference and extension DLL
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          set "IVY=%RUNNER_TEMP%\ivory"
+          meson setup build reference --prefix="%IVY%" -Dauto_features=disabled -Duuid=none -DBISON=win_bison -DFLEX=win_flex || exit /b 1
+          ninja -C build || exit /b 1
+          meson install -C build || exit /b 1
+          pwsh -NoProfile -File tools\pg_show_plans\windows\build-extension.ps1 -Prefix "%IVY%" -Source extension || exit /b 1
+      - name: Observe live plans in both compatibility modes
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = "$env:RUNNER_TEMP\ivory\bin"
+          $data = "$env:RUNNER_TEMP\showplans-data"
+          New-Item -ItemType Directory -Path $data | Out-Null
+          icacls $data /grant "${env:USERNAME}:(OI)(CI)F" /Q
+          & "$bin\initdb" -D $data -m oracle -C normal -A trust -U postgres
+          $preload = & "$bin\postgres" -D $data -C shared_preload_libraries
+          @("shared_preload_libraries = '$preload,pg_show_plans'",
+            "port = 55432", "ivorysql.port = 55521", "listen_addresses = '127.0.0.1'") |
+              Add-Content "$data\postgresql.auto.conf"
+          & "$bin\pg_ctl" -D $data -l "$env:RUNNER_TEMP\showplans-server.log" -w start
+          try {
+            & "$bin\psql" -X -w -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_show_plans'
+            python tools/pg_show_plans/windows/live_plan.py --psql "$bin\psql.exe" --mode pg --port 55432
+            python tools/pg_show_plans/windows/live_plan.py --psql "$bin\psql.exe" --mode oracle --port 55521
+          } finally {
+            & "$bin\pg_ctl" -D $data -w -m fast stop
+          }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: showplans-windows-diagnostics
+          path: |
+            build/meson-logs/meson-log.txt
+            ${{ runner.temp }}/showplans-server.log
