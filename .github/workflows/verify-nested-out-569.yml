@@ -1,0 +1,40 @@
+name: Verify nested OUT parameters (569)
+on:
+  push:
+    branches: [verify/nested-out-569]
+permissions:
+  contents: read
+jobs:
+  regress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SUITE: src/pl/plisql/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the baseline without kernel changes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bison flex libicu-dev libxml2-dev libreadline-dev zlib1g-dev uuid-dev libipc-run-perl
+          ./configure --prefix="$PWD/inst" --enable-cassert --with-libxml --with-uuid=e2fs
+          make -sj"$(nproc)" >"$RUNNER_TEMP/build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Verify issue 569 and print observed values
+        run: |
+          make -C "$SUITE" oracle-check REGRESS=plisql_nested_subproc2
+          result=$(find "$SUITE" -path '*/results/plisql_nested_subproc2.out' -print -quit)
+          grep -Fx 'INFO:  after OUT: 90' "$result"
+          grep -Fx 'INFO:  after nested function: 160' "$result"
+      - name: Run all PL/iSQL Oracle regressions
+        run: make -C "$SUITE" oracle-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nested-out-evidence
+          path: |
+            src/pl/plisql/src/**/results/*.out
+            src/pl/plisql/src/**/*.diffs
+            src/pl/plisql/src/**/regression.out
+            tmp_install/log
+            config.log

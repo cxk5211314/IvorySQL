@@ -4131,6 +4131,39 @@ end;
 SELECT func_tinc001111019(23) FROM dual;
 
 DROP FUNCTION func_tinc001111019;
+
+CREATE FUNCTION nested_out_chain() RETURN integer AS
+    caller_value integer := 30;
+    FUNCTION scale_value(input_value integer) RETURN integer AS
+        intermediate integer;
+    BEGIN
+        intermediate := input_value - 10;
+        RETURN 2 * intermediate;
+    END;
+    PROCEDURE set_value(input_value integer, output_value OUT integer) AS
+        intermediate integer;
+    BEGIN
+        intermediate := input_value - 10;
+        output_value := intermediate;
+    END;
+BEGIN
+    set_value(100, caller_value);
+    RAISE INFO 'after OUT: %', caller_value;
+    caller_value := scale_value(caller_value);
+    RETURN caller_value;
+END;
+/
+
+DECLARE
+    actual_value integer;
+BEGIN
+    SELECT nested_out_chain() INTO actual_value FROM dual;
+    RAISE INFO 'after nested function: %', actual_value;
+END;
+/
+
+DROP FUNCTION nested_out_chain;
+
 --clean data
 DROP PROCEDURE test.test_proc;
 DROP PROCEDURE test.test_proc1;
