@@ -52,13 +52,16 @@ jobs:
           New-Item -ItemType Directory -Path $data | Out-Null
           icacls $data /grant "${env:USERNAME}:(OI)(CI)F" /Q
           & "$bin\initdb" -D $data -m oracle -C normal -A trust -U postgres
-          $preload = & "$bin\postgres" -D $data -C shared_preload_libraries
-          @("shared_preload_libraries = '$preload,pg_show_plans'",
-            "port = 55432", "ivorysql.port = 55521", "listen_addresses = '127.0.0.1'") |
+          @("port = 55432", "ivorysql.port = 55521", "listen_addresses = '127.0.0.1'") |
               Add-Content "$data\postgresql.auto.conf"
           & "$bin\pg_ctl" -D $data -l "$env:RUNNER_TEMP\showplans-server.log" -w start
           try {
-            & "$bin\psql" -X -w -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_show_plans'
+            $connection = @('-X', '-w', '-h', '127.0.0.1', '-p', '55432', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1')
+            $preload = & "$bin\psql" @connection -Atc 'SHOW shared_preload_libraries'
+            $libraries = (@($preload, 'pg_show_plans') | Where-Object { $_ }) -join ','
+            Add-Content "$data\postgresql.auto.conf" "shared_preload_libraries = '$libraries'"
+            & "$bin\pg_ctl" -D $data -l "$env:RUNNER_TEMP\showplans-server.log" -w -m fast restart
+            & "$bin\psql" @connection -c 'CREATE EXTENSION pg_show_plans'
             python tools/pg_show_plans/windows/live_plan.py --psql "$bin\psql.exe" --mode pg --port 55432
             python tools/pg_show_plans/windows/live_plan.py --psql "$bin\psql.exe" --mode oracle --port 55521
           } finally {
