@@ -1,0 +1,37 @@
+--- a/include/logger.h
++++ b/include/logger.h
+@@ -25,3 +25,3 @@
+ extern void LoggerLog(int elevel, const char *fmt,...)
+-__attribute__((format(PG_BULKLOAD_PRINTF_ATTRIBUTE, 2, 3)));
++pg_attribute_printf(2, 3);
+ extern void LoggerClose(void);
+--- a/bin/pgut/pgut.h
++++ b/bin/pgut/pgut.h
+@@ -105,3 +105,3 @@
+ extern void elog(int elevel, const char *fmt, ...)
+-__attribute__((format(printf, 2, 3)));
++pg_attribute_printf(2, 3);
+ extern const char *format_elevel(int elevel);
+@@ -157,3 +157,3 @@
+ extern bool appendStringInfoVA_c(StringInfo str, const char *fmt, va_list args)
+-__attribute__((format(PG_BULKLOAD_PRINTF_ATTRIBUTE, 2, 0)));
++pg_attribute_printf(2, 0);
+ extern int appendStringInfoFile(StringInfo str, FILE *fp);
+--- a/lib/pgut/pgut-be.h
++++ b/lib/pgut/pgut-be.h
+@@ -22,2 +22,3 @@
+ #define PGUT_EXPORT		__declspec(dllexport)
++#if PG_VERSION_NUM < 180000
+ 
+@@ -51,3 +52,4 @@
+ 
++#endif
+ #endif
+ 
+--- a/lib/source.c
++++ b/lib/source.c
+@@ -29,3 +29,3 @@
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) && PG_VERSION_NUM < 180000
+ /*
+  * Unfortunately, FrontendProtocol variable is not exported from postgres.a

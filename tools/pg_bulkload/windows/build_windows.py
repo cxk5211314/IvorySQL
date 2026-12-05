@@ -9,6 +9,13 @@ from tempfile import TemporaryDirectory
 
 
 VERSION = "3.1.23"
+PATCH = Path(__file__).resolve().with_name("pg18-msvc.patch")
+
+
+def prepare(root, dest):
+    shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git"))
+    subprocess.run(["git", "apply", "--ignore-space-change", PATCH], cwd=dest, check=True)
+    return dest
 
 
 def sources(root, component):
@@ -42,27 +49,39 @@ def build(root, prefix):
     modules = pgdir("pkglibdir")
     definitions = pgdir("sharedir") / "extension"
     cli = pgdir("bindir")
-    includes = [root / "include", server / "port/win32_msvc", server / "port/win32",
-                server, include, include / "internal"]
+    includes = [server / "port/win32_msvc", server / "port/win32",
+                server, include, server.parent / "internal"]
     flags = ["/nologo", "/c", "/O2", "/MD", "/utf-8", "/std:c11", "/DWIN32", "/DWINDOWS",
              "/D__WINDOWS__", "/D__WIN32__", "/D_CRT_SECURE_NO_WARNINGS",
              *(f"/I{path}" for path in includes)]
     with TemporaryDirectory() as temp:
         scratch = Path(temp)
+        root = prepare(root, scratch / "extension")
+        flags.insert(1, f"/I{root / 'include'}")
+        failures = []
         for component, target, extra in (
             ("lib", "pg_bulkload.dll", ["/DLL", "postgres.lib", "/EXPORT:Pg_magic_func",
                                         "/EXPORT:pg_bulkload", "/EXPORT:pg_finfo_pg_bulkload"]),
-            ("bin", "pg_bulkload.exe", ["libpgcommon.lib", "libpgport.lib"]),
+            ("bin", "pg_bulkload.exe", ["libpgcommon.a", "libpgport.a"]),
         ):
             objects = []
             for file in sources(root, component):
                 obj = scratch / (component + "_" + file.stem + ".obj")
-                subprocess.run(["cl.exe", *flags, f"/Fo{obj}", file], cwd=scratch, check=True)
-                objects.append(obj)
-            subprocess.run(["link.exe", "/NOLOGO", f"/OUT:{target}", *objects, *extra,
+                result = subprocess.run(["cl.exe", *flags, f"/Fo{obj}", file], cwd=scratch)
+                if result.returncode:
+                    failures.append(file.relative_to(root).as_posix())
+                else:
+                    objects.append(obj)
+            if len(objects) != len(sources(root, component)):
+                continue
+            result = subprocess.run(["link.exe", "/NOLOGO", f"/OUT:{target}", *objects, *extra,
                             f"/LIBPATH:{libdir}", "libpq.lib", "advapi32.lib", "ws2_32.lib",
                             "bcrypt.lib", "shell32.lib", "secur32.lib", "user32.lib"],
-                           cwd=scratch, check=True)
+                           cwd=scratch)
+            if result.returncode:
+                failures.append(target)
+        if failures:
+            raise SystemExit("Build failed: " + ", ".join(failures))
         for template, name in (("pg_bulkload.control.in", "pg_bulkload.control"),
                                ("pg_bulkload.sql.in", f"pg_bulkload--{VERSION}.sql")):
             text = (root / "lib" / template).read_text(encoding="ascii")
