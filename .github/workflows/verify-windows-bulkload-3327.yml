@@ -1,0 +1,80 @@
+name: Verify Windows pg_bulkload (3327)
+on:
+  push:
+    branches: [verify/windows-bulkload-3327]
+permissions:
+  contents: read
+jobs:
+  buffered-import:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      HARNESS: tools/pg_bulkload/windows
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IvorySQL/IvorySQL
+          ref: b9bcebb6fa0edd256b80d264d2f3ebf9630e9aa4
+          path: reference
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ossc-db/pg_bulkload
+          ref: 7e12cbee7afabf3a0fbdf12d62d6989e294d160e
+          path: extension
+          persist-credentials: false
+      - name: Check harness and source list
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest discover -v -s $env:HARNESS
+          python "$env:HARNESS/build_windows.py" extension --check-sources
+      - name: Install build tools
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install meson ninja
+          choco install winflexbison3 -y --no-progress
+          "C:\Strawberry\perl\bin" >> $env:GITHUB_PATH
+      - name: Build IvorySQL 5 on Windows
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          meson setup build reference --prefix="%RUNNER_TEMP%\ivory" -Dauto_features=disabled -Duuid=none -DBISON=win_bison -DFLEX=win_flex || exit /b 1
+          ninja -C build > "%RUNNER_TEMP%\ivory-build.log" 2>&1
+          if errorlevel 1 (findstr /I /C:"error " /C:"FAILED:" "%RUNNER_TEMP%\ivory-build.log" & exit /b 1)
+          meson install -C build || exit /b 1
+      - name: Build pg_bulkload DLL and CLI
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          python "%HARNESS%\build_windows.py" extension --prefix "%RUNNER_TEMP%\ivory" || exit /b 1
+      - name: Import CSV and check rejected record
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = "$env:RUNNER_TEMP\ivory\bin"
+          $data = "$env:RUNNER_TEMP\bulkload-data"
+          $env:PATH = "$bin;$env:PATH"
+          New-Item -ItemType Directory -Path $data | Out-Null
+          icacls $data /grant "${env:USERNAME}:(OI)(CI)F" /Q
+          & "$bin\initdb" -D $data -A trust -U postgres --locale=C -m pg
+          & "$bin\pg_ctl" -D $data -o "-p 55432 -h 127.0.0.1" -l "$env:RUNNER_TEMP\bulkload-server.log" -w start
+          try {
+            & "$bin\psql" -X -w -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION pg_bulkload'
+            python "$env:HARNESS/verify_import.py" --bin-dir $bin --database postgres --port 55432 --evidence-dir "$env:RUNNER_TEMP\bulkload-evidence"
+          } finally {
+            & "$bin\pg_ctl" -D $data -m fast -w stop
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-bulkload-diagnostics
+          path: |
+            build/meson-logs/meson-log.txt
+            ${{ runner.temp }}/ivory-build.log
+            ${{ runner.temp }}/bulkload-server.log
+            ${{ runner.temp }}/bulkload-evidence/
