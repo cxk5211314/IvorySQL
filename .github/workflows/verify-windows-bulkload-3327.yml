@@ -19,12 +19,6 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: IvorySQL/IvorySQL
-          ref: b9bcebb6fa0edd256b80d264d2f3ebf9630e9aa4
-          path: reference
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           repository: ossc-db/pg_bulkload
           ref: 7e12cbee7afabf3a0fbdf12d62d6989e294d160e
           path: extension
@@ -44,7 +38,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
-          meson setup build reference --prefix="%RUNNER_TEMP%\ivory" -Dauto_features=disabled -Duuid=none -DBISON=win_bison -DFLEX=win_flex || exit /b 1
+          meson setup build . --prefix="%RUNNER_TEMP%\ivory" -Dauto_features=disabled -Duuid=none -DBISON=win_bison -DFLEX=win_flex || exit /b 1
           ninja -C build > "%RUNNER_TEMP%\ivory-build.log" 2>&1
           if errorlevel 1 (findstr /I /C:"error " /C:"FAILED:" "%RUNNER_TEMP%\ivory-build.log" & exit /b 1)
           meson install -C build || exit /b 1

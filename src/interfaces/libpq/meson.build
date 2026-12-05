@@ -17,9 +17,14 @@ libpq_sources = files(
   'libpq-events.c',
   'pqexpbuffer.c',
   'ivy-exec.c',
-  'ivy_sema.c',
 )
 libpq_so_sources = [] # for shared lib, in addition to the above
+
+if cdata.has('USE_WIN32_SEMAPHORES')
+  libpq_sources += files('win32_ivysema.c')
+else
+  libpq_sources += files('ivy_sema.c')
+endif
 
 if host_system == 'windows'
   libpq_sources += files('pthread-win32.c', 'win32.c')

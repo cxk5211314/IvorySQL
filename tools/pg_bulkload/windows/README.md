@@ -22,8 +22,10 @@ This is not a PG19 port, a benchmark, or a test of the DIRECT writer.
 
 The fork workflow is `.github/workflows/verify-windows-bulkload-3327.yml`.
 It expects `build_windows.py`, `verify_import.py` and `test_verify_import.py`
-under `tools/pg_bulkload/windows` in the fork. It builds both pinned trees
-with MSVC, starts a loopback-only test cluster, creates the extension and
+under `tools/pg_bulkload/windows` in the fork. It builds the tested fork commit
+(the PG18 baseline with the Meson fix selecting its existing Win32 libpq
+semaphore implementation) and the pinned extension with MSVC. It then
+starts a loopback-only test cluster, creates the extension and
 runs the check below. Build failures must not be reported as import results.
 The workflow only triggers for pushes to `verify/windows-bulkload-3327`.
 
